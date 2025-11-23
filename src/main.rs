@@ -252,19 +252,26 @@ fn try_place_pr<const N: usize, const M: usize>(board: &mut Board<N, M>, i: usiz
 // Check if the current board is a losing state for the given piece.
 // This seams a bit repetitif, because you want to say that we can do this test in the try_place functions.
 // But this function is used to prune the search tree, so we don't have to explore losing states.
+// The difference is that the board not change !
 fn is_losing_state<const N: usize, const M: usize>(board: &Board<N, M>, piece: Piece) -> bool {
     match piece {
         Piece::Ph => {
+            // Check vertical placement (same logic as try_place_ph with Orientation::Up)
             for i in 0..N {
-                let height = board.heights[i];
-                // Check vertical placement
-                if height + 3 <= M as u16 {
+                let free_height = board.heights[i];
+                if free_height + 3 <= M as u16 {
                     return false;
                 }
-                // Check horizontal placement
-                if i + 2 < N {
-                    let max_h = board.heights[i].max(board.heights[i + 1]).max(board.heights[i + 2]);
-                    if max_h < M as u16 {
+            }
+            
+            // Check horizontal placement (same logic as try_place_ph with Orientation::Right)
+            if N >= 3 {
+                for i in 0..=(N-3) {
+                    let h0 = board.heights[i];
+                    let h1 = board.heights[i + 1];
+                    let h2 = board.heights[i + 2];
+                    let base_height = h0.max(h1).max(h2);
+                    if base_height < M as u16 {
                         return false;
                     }
                 }
@@ -274,9 +281,29 @@ fn is_losing_state<const N: usize, const M: usize>(board: &Board<N, M>, piece: P
             if N < 2 {
                 return true;
             }
-            for i in 0..N - 1 {
-                let base_height = board.heights[i].max(board.heights[i + 1]);
-                if base_height + 2 <= M as u16 {
+            
+            // Check all four orientations (same logic as try_place_pr)
+            for i in 0..=(N-2) {
+                let h0 = board.heights[i];
+                let h1 = board.heights[i + 1];
+                
+                // UpRight
+                if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
+                    return false;
+                }
+                
+                // UpLeft
+                if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
+                    return false;
+                }
+                
+                // DownRight
+                if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
+                    return false;
+                }
+                
+                // DownLeft
+                if (h0 + 1 <= M as u16) && (h1 + 2 <= M as u16) {
                     return false;
                 }
             }
@@ -603,7 +630,7 @@ fn find_best_action<const N: usize, const M: usize>(
                 }
             }
 
-            // This is here that we call value(), this is the same that value but we keep track of the action that give the best value.
+            // This is here that nous call value(), this is the same that value but we keep track of the action that give the best value.
             valid_actions
                 .par_iter()
                 .map(|(i, o, b2, lines_cleared)| {
@@ -898,10 +925,10 @@ fn main() {
     let lambda: f64 = 0.99;
     let epsilon: f64 = 1e-2;
     let max_iters: usize = 1000;
-    let nbs_simulate_step_infinite = 500;
+    let nbs_simulate_step_infinite = 5000;
     let finite = false;
     let infinite = true;
-    let seed: u64 = 15;
+    let seed: u64 = 18;
     let board: Board<N, M> = Board::new();
 
 
