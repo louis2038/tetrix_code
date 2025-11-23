@@ -435,18 +435,24 @@ fn value_iteration_infinite<const N: usize, const M: usize>(lambda: f64, epsilon
     // We avoid infinite loop
     for iter in 0..max_iters {
 
-        // This is the difference between V_new and V_old
-        let mut diff_max = 0.0;
-
         let size_value_before = value.len();
 
         // We enumerate all possible states (board, piece) in the current value hashmap
         let states: Vec<(Board<N, M>, Piece)> = value.iter().map(|board| *board.key()).collect();
 
-        // We calculate the new value hashmap and we compare with the old, of course we can do the both in the same time.
-        for (b, p) in states {
+        // Parallelize the calculation of new values
+        let results: Vec<((Board<N, M>, Piece), Value)> = states
+            .par_iter()
+            .map(|(b, p)| {
+                let new = calculate_max_equation(*b, *p, lambda, value);
+                ((*b, *p), new)
+            })
+            .collect();
+
+        // Update values and calculate diff_max
+        let mut diff_max = 0.0;
+        for ((b, p), new) in results {
             let old = value.get(&(b, p)).map(|r| *r).unwrap_or(0.0);
-            let new = calculate_max_equation(b, p, lambda, value);
             let diff = (new - old).abs();
             if diff > diff_max {
                 diff_max = diff;
@@ -454,9 +460,11 @@ fn value_iteration_infinite<const N: usize, const M: usize>(lambda: f64, epsilon
             value.insert((b, p), new);
         }
 
-        println!("VI iter {iter}, diff max = {diff_max:.6}");
+        let size_value = value.len();
 
-        if diff_max < epsilon && (size_value_before == value.len()){
+        println!("VI iter {iter}, diff max = {diff_max:.6}, number of board = {size_value}");
+
+        if diff_max < epsilon && (size_value_before == size_value){
             println!(
                 "We converged after {} iterations with diff max = {}",
                 iter + 1,
@@ -919,16 +927,16 @@ fn play_optimal_game_infinite<const N: usize, const M: usize>(
 fn main() {
     
     // Parameters
-    const N: usize = 4;
-    const M: usize = 4;
+    const N: usize = 4; // is the width
+    const M: usize = 4; // is the height
     let horizon = 180;
     let lambda: f64 = 0.99;
     let epsilon: f64 = 1e-2;
     let max_iters: usize = 1000;
-    let nbs_simulate_step_infinite = 5000;
+    let nbs_simulate_step_infinite = 1000000;
     let finite = false;
     let infinite = true;
-    let seed: u64 = 18;
+    let seed: u64 = 31;
     let board: Board<N, M> = Board::new();
 
 
