@@ -1,0 +1,30 @@
+Let's add an heuristic for our infinite horizon implementation.
+
+The idea is the folling : 
+When we do policy iteration, we have that |BB| i.e the number of possible board is very huge, and i need to loop over it.
+
+Then we have our value hash table that need to contain the value of all this possible board.
+
+The idea is simple, decrease the number of board ! 
+To do that we can simplify our board at each step :
+
+For each column j, all the block between height[j]-1 and height[j]-DEPTH_LIMIT with DEPTH_LIMIT = 3 for exemple, will be keep ! and the block bollow height[j]-DEPTH_LIMIT will be all set to 1.
+
+So we will have some line that is full, but it will be not a true full line but a fake one.
+
+The only moment we can delete line is when we place a piece, we will see all the line that is on the same level that the piece.
+For exemple, if i place verticale piece at level 5, i will check line 5, 6, 7 because the height of the piece is 3.
+
+Yes at this moment i can delete line that it will be not delete if we store the all board, but this is the goal of an heuristic, this is not the optimal solution, but is still good.
+
+You need to create an other try place function for the fake board :
+- Update try_place function to set all block below height[j]-DEPTH_LIMIT to 1
+- Delete the detect full line, and do this directly in the try_place function ! So at each time we place a piece, we check at the same level if the line is full, and we delete it if it is the case !
+
+
+Becarful !! So you will have two board, a fake board that is use to compute the policy, and the true board that is use in the play_optimal_game_infinit ! 
+- In this function you will create the fake board associate with the true one, and you use the fake board like a key for the value hash function, then we will get a desision ! 
+- You will update the true board with the true function try_place ! (you can merge try place and delete full line) and re use it in the next stop ! loop !
+
+Concrete Plan :
+...

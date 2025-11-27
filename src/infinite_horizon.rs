@@ -4,6 +4,7 @@ use rand::Rng;
 
 use crate::board_logic::{
     Board, Orientation, Piece, is_losing_state, try_place_ph, try_place_pr, reward_from_lines, Value,
+    try_place_ph_fake, try_place_pr_fake, make_fake_from_real,
 };
 
 // This type is our V (b, p), but because we have a lot of states b, we use a HashMap, and because we want to parallelize the algo, we use a concurrent HashMap called DashMap.
@@ -45,7 +46,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
             // You will see that in the finite horizon version we parralelize this part because we have a recursive call that can be expensive.
             for i in 0..N {
                 let mut b2 = board;
-                if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Up) {
+                if let Some(lines) = try_place_ph_fake::<N, M>(&mut b2, i, Orientation::Up) {
                     ensure_successor_states(value, b2);
                     let r = reward_from_lines(lines);
                     let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
@@ -61,7 +62,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
             if N >= 3 {
                 for i in 0..=(N-3) {
                     let mut b2 = board;
-                    if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Right) {
+                    if let Some(lines) = try_place_ph_fake::<N, M>(&mut b2, i, Orientation::Right) {
                         ensure_successor_states(value, b2);
                         let r = reward_from_lines(lines);
                         let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
@@ -85,7 +86,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
                         Orientation::DownLeft,
                     ] {
                         let mut b2 = board;
-                        if let Some(lines) = try_place_pr::<N, M>(&mut b2, i, o) {
+                        if let Some(lines) = try_place_pr_fake::<N, M>(&mut b2, i, o) {
                             ensure_successor_states(value, b2);
                             let r = reward_from_lines(lines);
                             let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
@@ -176,7 +177,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
             // Try vertical orientation
             for i in 0..N {
                 let mut b2 = board;
-                if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Up) {
+                if let Some(lines) = try_place_ph_fake::<N, M>(&mut b2, i, Orientation::Up) {
                     let r = reward_from_lines(lines);
                     let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                     let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
@@ -192,7 +193,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
             if N >= 3 {
                 for i in 0..=(N-3) {
                     let mut b2 = board;
-                    if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Right) {
+                    if let Some(lines) = try_place_ph_fake::<N, M>(&mut b2, i, Orientation::Right) {
                         let r = reward_from_lines(lines);
                         let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                         let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
@@ -210,7 +211,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
                 for i in 0..=(N-2) {
                     for o in [Orientation::UpRight, Orientation::UpLeft, Orientation::DownRight, Orientation::DownLeft] {
                         let mut b2 = board;
-                        if let Some(lines) = try_place_pr::<N, M>(&mut b2, i, o) {
+                        if let Some(lines) = try_place_pr_fake::<N, M>(&mut b2, i, o) {
                             let r = reward_from_lines(lines);
                             let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                             let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
@@ -240,7 +241,6 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
 ) {
     let mut current_piece = initial_piece;
     let mut total_reward = 0.0;
-
     let mut last_pos = None;
     let mut last_orientation = None;
     let mut last_expected_value = None;
@@ -251,7 +251,7 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
     println!();
 
     for step in 0..num_steps {
-        let should_display = step < 5 || step >= num_steps - 2;
+        let should_display = step < 10 || step >= num_steps - 2;
         
         if should_display {
             println!("--- Step {} ---", step + 1);
@@ -260,8 +260,10 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
             println!("\n... Playing steps 6 to ...\n");
         }
 
+        let fake_board = make_fake_from_real(&board);
+
         if let Some((pos, orientation, expected_value)) =
-            find_best_action_infinite(board, current_piece, lambda, value)
+            find_best_action_infinite(fake_board, current_piece, lambda, value)
         {
 
             last_pos = Some(pos);
@@ -274,8 +276,12 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
             }
 
             let lines_cleared = match current_piece {
-                Piece::Ph => try_place_ph(&mut board, pos, orientation),
-                Piece::Pr => try_place_pr(&mut board, pos, orientation),
+                Piece::Ph => {
+                    try_place_ph(&mut board, pos, orientation)
+                }
+                Piece::Pr => {
+                    try_place_pr(&mut board, pos, orientation)
+                }
             };
 
             if let Some(lines) = lines_cleared {
@@ -309,5 +315,5 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
     println!("=== Game Over ===");
     println!("Total reward: {:.1}", total_reward);
     println!("Final board:");
-
+    board.display();
 }

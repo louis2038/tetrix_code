@@ -1,0 +1,8 @@
+Let's add an heuristic for our infinite horizon implementation.
+
+The idea is the folling : 
+When we do policy iteration, we have that |BB| i.e the number of possible board is very huge, and i need to loop over it.
+
+Then we have our value hash table that need to contain the value of all this possible board.
+
+The idea is simple, decrease the number of bo
