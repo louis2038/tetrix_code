@@ -1,4 +1,3 @@
-
 /*
 Tuto RUST :
 
@@ -26,7 +25,6 @@ println!() : is a macro to print to the console, it is why it take in argument a
 
 */
 
-
 // We declare the struct Board
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Board<const N: usize, const M: usize> {
@@ -43,7 +41,7 @@ pub enum Piece {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Orientation {
     Up,        // For Ph: vertical orientation
-    Right,      // For Ph: horizontal orientation
+    Right,     // For Ph: horizontal orientation
     UpRight,   // For Pr: empty square corner at top right
     UpLeft,    // For Pr: empty square corner at top left
     DownRight, // For Pr: empty square corner at bottom right
@@ -85,7 +83,6 @@ impl<const N: usize, const M: usize> Board<N, M> {
     }
 }
 
-
 // This function detects the full lines, removes it and output the number of lines cleared.
 pub fn detect_full_lines<const N: usize, const M: usize>(board: &mut Board<N, M>) -> usize {
     let full_line_mask: u64 = (1 << N) - 1;
@@ -98,7 +95,6 @@ pub fn detect_full_lines<const N: usize, const M: usize>(board: &mut Board<N, M>
 
     // Enumerate all lines
     for read_row in 0..M {
-
         if board.rows[read_row] & full_line_mask == full_line_mask {
             lines_cleared += 1;
         } else {
@@ -134,15 +130,19 @@ pub fn detect_full_lines<const N: usize, const M: usize>(board: &mut Board<N, M>
 //     None,
 //     Some(T),
 // }
-pub fn try_place_ph<const N: usize, const M: usize>(board: &mut Board<N, M>, i: usize, o: Orientation) -> Option<usize> {
+pub fn try_place_ph<const N: usize, const M: usize>(
+    board: &mut Board<N, M>,
+    i: usize,
+    o: Orientation,
+) -> Option<usize> {
     match o {
         Orientation::Up => {
             // We have Ph piece vertical
-            
+
             // Rust if very secure, so if you access via get(i) an element that is out of bound, the program will not crash but return None by using Option struct, the ? operator stop the current function by returning None if the value is None and unwrap the value if it is Some(value).
             // The * operator dereference the value to access to data, and copy it in to free_height variable.
             let free_height = *board.heights.get(i)?;
-            
+
             // Check if we can place the piece vertically
             if free_height + 3 <= M as u16 {
                 board.rows[free_height as usize] |= 1 << i; // Place first block
@@ -180,8 +180,11 @@ pub fn try_place_ph<const N: usize, const M: usize>(board: &mut Board<N, M>, i: 
     }
 }
 
-pub fn try_place_pr<const N: usize, const M: usize>(board: &mut Board<N, M>, i: usize, o: Orientation) -> Option<usize> {
-    
+pub fn try_place_pr<const N: usize, const M: usize>(
+    board: &mut Board<N, M>,
+    i: usize,
+    o: Orientation,
+) -> Option<usize> {
     if i + 1 >= N {
         // Normaly this not appends ...
         return None;
@@ -195,7 +198,7 @@ pub fn try_place_pr<const N: usize, const M: usize>(board: &mut Board<N, M>, i: 
 
     match o {
         Orientation::UpRight => {
-            if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16){
+            if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
                 let base_height = h0.max(h1);
                 board.rows[base_height as usize] |= (1 << i) | (1 << (i + 1));
                 board.rows[(base_height + 1) as usize] |= 1 << i;
@@ -260,10 +263,10 @@ pub fn is_losing_state<const N: usize, const M: usize>(board: &Board<N, M>, piec
                     return false;
                 }
             }
-            
+
             // Check horizontal placement (same logic as try_place_ph with Orientation::Right)
             if N >= 3 {
-                for i in 0..=(N-3) {
+                for i in 0..=(N - 3) {
                     let h0 = board.heights[i];
                     let h1 = board.heights[i + 1];
                     let h2 = board.heights[i + 2];
@@ -278,27 +281,27 @@ pub fn is_losing_state<const N: usize, const M: usize>(board: &Board<N, M>, piec
             if N < 2 {
                 return true;
             }
-            
+
             // Check all four orientations (same logic as try_place_pr)
-            for i in 0..=(N-2) {
+            for i in 0..=(N - 2) {
                 let h0 = board.heights[i];
                 let h1 = board.heights[i + 1];
-                
+
                 // UpRight
                 if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
                     return false;
                 }
-                
+
                 // UpLeft
                 if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
                     return false;
                 }
-                
+
                 // DownRight
                 if (h0 + 2 <= M as u16) && (h1 + 2 <= M as u16) {
                     return false;
                 }
-                
+
                 // DownLeft
                 if (h0 + 1 <= M as u16) && (h1 + 2 <= M as u16) {
                     return false;
