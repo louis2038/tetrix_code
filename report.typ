@@ -8,9 +8,19 @@
 
 #set text(lang: "en")
 
-#import "@preview/theorion:0.3.3": *
-#import cosmos.fancy: *
-#show: show-theorion
+#import "@preview/problemst:0.1.0": pset
+#import "@preview/cetz:0.2.2": canvas, plot
+
+#show: pset.with(
+  class: "OUU",
+  student: "Triouleyre–Roberjot Louis & Julian Zenker",
+  title: "Baby Tetris",
+  date: datetime.today(),
+
+)
+
+#show heading.where(level: 1) : head => [#head.body #v(10pt) ]
+#show heading.where(level: 2): head => {text(size: 12pt, [#head.body])}
 
 
 #set heading(numbering: "1.1.")
@@ -37,11 +47,7 @@
   rect((1,1),(2,2))
 })
 
-#title("Baby-Tetris: Report for Task 1")
-
-
-This report was written by Louis Triouleyre and Julian Zenker. We study Baby‑Tetris as a Markov Decision Process (MDP) and design two solvers: a finite‑horizon dynamic programming baseline and an infinite‑horizon discounted #smallcaps[ValueIteration] algorithm, plus a memory‑reduction heuristic. Beyond describing the algorithms, we focus on why we made these design choices and how they interact with the implementation (board structure, parallelism, and memory usage).
-
+We study Baby‑Tetris as a Markov Decision Process (MDP) and design two solvers: a finite‑horizon dynamic programming baseline and an infinite‑horizon discounted #smallcaps[ValueIteration] algorithm, plus a memory‑reduction heuristic. Beyond describing the algorithms, we focus on why we made these design choices and how they interact with the implementation (board structure, parallelism, and memory usage).
 
 #outline()
 
@@ -469,7 +475,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 *Clone the code :*
 
 ```sh
-git clone https://github.com/louis2038/tetrix_code
+git clone -b main https://github.com/louis2038/tetrix_code
 ```
 
 *Then :*
@@ -502,4 +508,7 @@ fn main() {
 
 If you want understand the Rust code, you can read the comments, we try to explain everything!
 
-The Heuristic implementation is
+The heuristic implementation is on another branch :
+```sh
+git clone -b heuristic https://github.com/louis2038/tetrix_code
+```

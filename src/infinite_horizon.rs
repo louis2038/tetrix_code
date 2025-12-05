@@ -1,9 +1,10 @@
-use rayon::prelude::*;
 use dashmap::DashMap;
 use rand::Rng;
+use rayon::prelude::*;
 
 use crate::board_logic::{
-    Board, Orientation, Piece, is_losing_state, try_place_ph, try_place_pr, reward_from_lines, Value,
+    Board, Orientation, Piece, Value, is_losing_state, reward_from_lines, try_place_ph,
+    try_place_pr,
 };
 
 // This type is our V (b, p), but because we have a lot of states b, we use a HashMap, and because we want to parallelize the algo, we use a concurrent HashMap called DashMap.
@@ -11,15 +12,10 @@ pub type VType<const N: usize, const M: usize> = DashMap<(Board<N, M>, Piece), V
 
 /// S'assure que les deux états successeurs (b2, Ph) et (b2, Pr) existent dans la table.
 /// Si absents, ils sont initialisés à 0 (cohérent avec V0 = 0).
-fn ensure_successor_states<const N: usize, const M: usize>(
-    v: &VType<N, M>,
-    b2: Board<N, M>,
-) {
+fn ensure_successor_states<const N: usize, const M: usize>(v: &VType<N, M>, b2: Board<N, M>) {
     v.entry((b2, Piece::Ph)).or_insert(0.0);
     v.entry((b2, Piece::Pr)).or_insert(0.0);
 }
-
-
 
 // Calculate the maximum expected value for a given state (board, piece).
 // This means : max_(a in cal(A)_p) {r_p (b,a) + λ 1/2 V (g_p (b,a), ph) + λ 1/2 V (g_p (b,a), pr)}
@@ -29,7 +25,6 @@ fn calculate_max_equation<const N: usize, const M: usize>(
     lambda: f64,
     value: &VType<N, M>,
 ) -> Value {
-    
     // First we need to check if the state is losing.
     if is_losing_state(&board, piece) {
         return 0.0;
@@ -39,7 +34,6 @@ fn calculate_max_equation<const N: usize, const M: usize>(
 
     match piece {
         Piece::Ph => {
-            
             // We enumerate all possible actions for piece Ph with vertical orientation
             // We don't need parralelize here because the number of actions is small.
             // You will see that in the finite horizon version we parralelize this part because we have a recursive call that can be expensive.
@@ -59,7 +53,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
 
             // Ph horizontal
             if N >= 3 {
-                for i in 0..=(N-3) {
+                for i in 0..=(N - 3) {
                     let mut b2 = board;
                     if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Right) {
                         ensure_successor_states(value, b2);
@@ -77,7 +71,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
         Piece::Pr => {
             // This is the same logic
             if N >= 2 {
-                for i in 0..=(N-2) {
+                for i in 0..=(N - 2) {
                     for o in [
                         Orientation::UpRight,
                         Orientation::UpLeft,
@@ -110,14 +104,17 @@ fn calculate_max_equation<const N: usize, const M: usize>(
 }
 
 // This is the value iteration loop, we update the value table until convergence.
-// We not calculate all the boards, we start by the initial board, we calculate the bellman equation for this board, then we update our value. 
+// We not calculate all the boards, we start by the initial board, we calculate the bellman equation for this board, then we update our value.
 //The key value of this value hashmap is (board, piece), so we can enumerate all possible boards state by enumerating all keys of the hashmap.
 // To be clear we enumerate the possible reachable board states on the go ! And not before. Of course we need to ensure that we enumerate all board before finishing the iteration, for that we compare the size of the hashmap before and after the iteration, if the size change we need to do another iteration.
-pub fn value_iteration_infinite<const N: usize, const M: usize>(lambda: f64, epsilon: f64, max_iters: usize, value: &VType<N, M>) {
-    
+pub fn value_iteration_infinite<const N: usize, const M: usize>(
+    lambda: f64,
+    epsilon: f64,
+    max_iters: usize,
+    value: &VType<N, M>,
+) {
     // We avoid infinite loop
     for iter in 0..max_iters {
-
         let size_value_before = value.len();
 
         // We enumerate all possible states (board, piece) in the current value hashmap
@@ -147,7 +144,7 @@ pub fn value_iteration_infinite<const N: usize, const M: usize>(lambda: f64, eps
 
         println!("VI iter {iter}, diff max = {diff_max:.6}, number of board = {size_value}");
 
-        if diff_max < epsilon && (size_value_before == size_value){
+        if diff_max < epsilon && (size_value_before == size_value) {
             println!(
                 "We converged after {} iterations with diff max = {}",
                 iter + 1,
@@ -181,23 +178,23 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
                     let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                     let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
                     let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
-                    
+
                     if best_action.is_none() || q > best_action.unwrap().2 {
                         best_action = Some((i, Orientation::Up, q));
                     }
                 }
             }
-            
+
             // Try horizontal orientation
             if N >= 3 {
-                for i in 0..=(N-3) {
+                for i in 0..=(N - 3) {
                     let mut b2 = board;
                     if let Some(lines) = try_place_ph::<N, M>(&mut b2, i, Orientation::Right) {
                         let r = reward_from_lines(lines);
                         let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                         let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
                         let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
-                        
+
                         if best_action.is_none() || q > best_action.unwrap().2 {
                             best_action = Some((i, Orientation::Right, q));
                         }
@@ -207,15 +204,20 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
         }
         Piece::Pr => {
             if N >= 2 {
-                for i in 0..=(N-2) {
-                    for o in [Orientation::UpRight, Orientation::UpLeft, Orientation::DownRight, Orientation::DownLeft] {
+                for i in 0..=(N - 2) {
+                    for o in [
+                        Orientation::UpRight,
+                        Orientation::UpLeft,
+                        Orientation::DownRight,
+                        Orientation::DownLeft,
+                    ] {
                         let mut b2 = board;
                         if let Some(lines) = try_place_pr::<N, M>(&mut b2, i, o) {
                             let r = reward_from_lines(lines);
                             let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                             let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
                             let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
-                            
+
                             if best_action.is_none() || q > best_action.unwrap().2 {
                                 best_action = Some((i, o, q));
                             }
@@ -252,7 +254,7 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
 
     for step in 0..num_steps {
         let should_display = step < 5 || step >= num_steps - 2;
-        
+
         if should_display {
             println!("--- Step {} ---", step + 1);
             println!("Current piece: {:?}", current_piece);
@@ -263,13 +265,15 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
         if let Some((pos, orientation, expected_value)) =
             find_best_action_infinite(board, current_piece, lambda, value)
         {
-
             last_pos = Some(pos);
             last_orientation = Some(orientation);
             last_expected_value = Some(expected_value);
 
             if should_display {
-                println!("Best action: position={}, orientation={:?}", pos, orientation);
+                println!(
+                    "Best action: position={}, orientation={:?}",
+                    pos, orientation
+                );
                 println!("Expected value: {:.4}", expected_value);
             }
 
@@ -291,12 +295,20 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
                 println!();
             }
 
-            current_piece = if rng.random_bool(0.5) { Piece::Ph } else { Piece::Pr };
+            current_piece = if rng.random_bool(0.5) {
+                Piece::Ph
+            } else {
+                Piece::Pr
+            };
         } else {
-            
             println!("No valid action available. Game over!");
-            if let (Some(pos), Some(orientation), Some(expected_value)) = (last_pos, last_orientation, last_expected_value) {
-                println!("Last attempted action: position={}, orientation={:?}", pos, orientation);
+            if let (Some(pos), Some(orientation), Some(expected_value)) =
+                (last_pos, last_orientation, last_expected_value)
+            {
+                println!(
+                    "Last attempted action: position={}, orientation={:?}",
+                    pos, orientation
+                );
                 println!("Expected value of last action: {:.4}", expected_value);
                 println!("Current piece: {:?}", current_piece)
             }
@@ -309,5 +321,4 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
     println!("=== Game Over ===");
     println!("Total reward: {:.1}", total_reward);
     println!("Final board:");
-
 }
