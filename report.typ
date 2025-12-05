@@ -4,6 +4,8 @@
 
 #set quote(block: true)
 
+#set page(numbering: "1")
+
 #set text(lang: "en")
 
 #import "@preview/theorion:0.3.3": *
@@ -37,15 +39,19 @@
 
 #title("Baby-Tetris: Report for Task 1")
 
-This report was written by Louis Triouleyre and Julian Zenker. We study Baby‑Tetris as a Markov Decision Process (MDP) and design two solvers: a finite‑horizon dynamic programming baseline and an infinite‑horizon discounted Value Iteration algorithm, plus a memory‑reduction heuristic. Beyond describing the algorithms, we focus on why we made these design choices and how they interact with the implementation (board structure, parallelism, and memory usage).
 
-= Contexte
+This report was written by Louis Triouleyre and Julian Zenker. We study Baby‑Tetris as a Markov Decision Process (MDP) and design two solvers: a finite‑horizon dynamic programming baseline and an infinite‑horizon discounted #smallcaps[ValueIteration] algorithm, plus a memory‑reduction heuristic. Beyond describing the algorithms, we focus on why we made these design choices and how they interact with the implementation (board structure, parallelism, and memory usage).
+
+
+#outline()
+
+= Context
 
 We consider a simplified Tetris variant on an $N times M$ board with only two pieces:
 - $ph$: a vertical or horizontal 3‑block bar,
-- $pr$: an L‑shaped tetromino with four orientations.
+- $pr$: an L‑shaped piece with four orientations.
 
-At each step a piece is drawn uniformly at random from ${ph, pr}$, placed instantly at some column and orientation, and any full lines are cleared. The goal is to maximize the (discounted) sum of cleared‑line rewards.
+At each step a piece is drawn uniformly at random from ${ph, pr}$, placed instantly at some column and orientation, and any full lines are cleared. The goal is to maximize the sum of cleared‑line rewards.
 
 Our initial intuition was that games on such a small board would end quickly: we expected the stack to reach the top after a moderate number of pieces, so a finite horizon $H$ would be enough to capture “all relevant futures”. We therefore started with a finite‑horizon formulation to:
 - validate the modeling and Rust implementation on a controlled problem, and
@@ -53,11 +59,11 @@ Our initial intuition was that games on such a small board would end quickly: we
 
 This intuition turned out to be wrong: with good decisions, the agent almost never loses and often reaches the horizon. That observation motivated a second, infinite‑horizon formulation that better reflects very long games and long‑term reward shaping, together with heuristics to keep memory under control.
 
-= Modélisation
+= Model
 
-== State, actions and transitions
+== State, actions and formulation
 
-We denote by $BB subset {0,1}^{N times M}$ the set of all possible board configurations on an $N times M$ grid, and by $PP := \{ph, pr\}$ the set of possible pieces. A state encodes both the current board and the next piece:
+We denote by $BB subset {0,1}^(N times M)$ the set of all possible board configurations on an $N times M$ grid, and by $PP := \{ph, pr\}$ the set of possible pieces. A state encodes both the current board and the next piece:
 $
   cal(S) = BB times PP
 $
@@ -108,12 +114,12 @@ This recursion is the mathematical specification of our finite‑horizon solver.
 
 Since in practice the game can last arbitrarily long, we also consider a discounted infinite‑horizon MDP with discount factor $lambda in ]0,1[$.
 
-For a fixed policy $pi$ and initial state $s = (b,p)$, the discounted value is
+For policy $pi$ and initial state $s = (b,p)$, the discounted value is
 $
   V^pi_lambda (s) = EE_pi ( sum_(t=1)^T lambda^(t-1) r ( S_t,pi (S_t) ) | S_1 = s )
 $
 
-We approximate $V^*_lambda$ using the standard #smallcaps("ValueIteration") to compute an $epsilon$-optimal policy is the following:
+We approximate $V^*_lambda$ using the standard #smallcaps("ValueIteration") to compute an $epsilon$-optimal policy as the following:
 - Init $V <- "zero vector"$
 - repeat until convergence:
   - for $(b,p) in cal(S)$ do
@@ -124,7 +130,6 @@ Because the bottleneck is the size of the state space $BB times PP$, we choose V
 
 = Horizon fini
 
-== Motivation for starting with finite horizon
 
 We deliberately started with the finite‑horizon case. The idea was:
 - The board is small, so we expected the stack to hit the top quickly, making long‑term effects negligible.
@@ -134,7 +139,9 @@ This would have allowed us to validate all components (board representation, tra
 
 However, experiments contradicted this expectation: once the policy is even moderately sensible, the agent almost never loses and often reaches the horizon. In other words, for realistic horizons $H$ the process is more limited by $H$ than by actually losing the game. This observation is a key motivation for our later infinite‑horizon formulation.
 
-== Recursive unrolling instead of explicit terminal states
+We implement an efficient variant of the backwards induction approach seen in the lecture. We describe our implementation in the following.
+
+== Recursive implementation of backwards induction
 
 In the finite‑horizon solver we do not try to hand‑craft terminal conditions for “good” or “bad” end boards: the combinatorics of final configurations is too rich, and it would be hard to justify any specific choice.
 
@@ -145,69 +152,66 @@ Instead, we:
 
 Conceptually, this is equivalent to enumerating all reachable leaves at depth $H$ and then performing a dynamic programming sweep backward in time, but the recursive formulation is simpler to express in Rust and interfaces naturally with our memoization scheme.
 
-== Parallel exploration of the finite tree
+== Parallelization
 
-Each node’s action set is independent, so the maximization
-$
-  max_{a in cal(A)_p} {dots}
-$
-can be parallelized. In `src/finite_horizon.rs` we:
+Each node’s action set is independent, so the maximization $ max_(a in cal(A)_p) {dots}$ can be parallelized. In `src/finite_horizon.rs` we:
 - maintain one concurrent map per timestep (`Vec<DashMap<...>>`) to memoize $(b,p,t) mapsto V_t (b,p)$,
 - use `rayon::par_iter` to evaluate all actions in parallel when computing both `value` and `find_best_action`.
 
-This design allows us to explore $5 times 5$ boards in a few minutes and push horizons up to roughly $H approx 500$. While this is not formally optimal (we still cut off at $H$), the resulting policies are empirically very close to optimal for our benchmarks.
+This design allows us to explore $5 times 5$ boards in a less than a minute and push horizons up to roughly $H approx 50$.
 
-= Horizon infini
+= Infinite horizon
 
-== Why we move to infinite horizon
 
-Because the finite‑horizon agent tends to survive until the horizon, the choice of $H$ becomes arbitrary: increasing $H$ keeps improving the solution without revealing a “natural” end of the game. This is a strong signal that the underlying problem is inherently long‑term.
+Because the finite‑horizon agent tends to survive until the horizon, the choice of $H$ becomes arbitrary: increasing $H$ keeps improving the solution without revealing a “natural” end of the game.
 
 We therefore switch to a discounted infinite‑horizon formulation with a discount factor $lambda$ close to 1 (e.g. $lambda = 0.99$). This balances:
 - long‑term planning (large $lambda$) so that clearing lines far in the future still matters, and
 - numerical stability and convergence speed (we cannot take $lambda = 1$).
 
-== Value Iteration and state‑space considerations
+== Value Iteration implementation
 
-The main difficulty is the size of the state space $BB times PP$ (board plus current piece). We cannot enumerate all boards in advance; instead we expand only those that are actually reachable from the empty board.
+The main difficulty is the size of the state space $BB times PP$. We cannot enumerate all boards in advance; instead we expand only those that are actually reachable from the empty board.
 
 We use a concurrent hash table `TValue` as our value function representation, implemented in `src/infinite_horizon.rs`. The algorithm is:
 
 - Initialize the table with a single entry: the empty board with each piece,
   $
-    V_0("empty", ph) = 0, quad V_0("empty", pr) = 0.
+    V_0(emptyset, ph) = 0, quad V_0(emptyset, pr) = 0.
   $
 - For each iteration $k$:
   - iterate over all currently known states $(b,p)$,
   - enumerate all feasible actions $a in cal(A)_p$,
   - generate successor boards $b' = g_p(b,a)$,
-  - compute candidate values
+  - compute candidate values for each action
     $
-      q(b,p,a) = r_p(b,a) +
+      q(b,p,a) = r_p (b,a) +
       lambda 1/2 V_k (b', ph) +
       lambda 1/2 V_k (b', pr),
     $
-  - update $V_(k+1)(b',dot)$ whenever a better value is found, inserting new states into the table on the fly.
+  - update $V_(k+1)(b',dot)$ with respect to $q$ whenever a better value is found, inserting new states into the table on the fly.
 
 This effectively intertwines two processes:
 - growing the set of reachable boards, and
 - applying the Bellman operator on those boards.
 
-That structure makes early stopping meaningful: we can stop once the sup‑norm difference $|V_(k+1) - V_k|_infinity$ is below a threshold $epsilon$, without ever having enumerated all boards.
+That structure makes early stopping meaningful: we can stop once the $infinity$‑norm difference $|V_(k+1) - V_k|_infinity$ is below a threshold $epsilon$, without ever having enumerated all boards.
 
-== Parallelism within iterations
+We choose the $infinity$-norm to make sure there are no states whose values still develop heavily.
+
+== Parallelization
 
 Because $V_(k+1)$ depends on $V_k$, we cannot parallelize across iterations. However, within each iteration:
 - the updates for different states $(b,p)$ are independent given $V_k$,
 - action evaluations for a fixed state are also independent.
 
-We exploit this by iterating over the current keys of `VType` with `par_iter` and parallelizing the Bellman updates. On a 20‑core machine, this yields speedups of roughly $times 5-10$ compared to the serial version.
+We exploit this by iterating over the current keys of `VType` with `par_iter` and parallelizing the Bellman updates. On a 20‑core machine, this yields speedups of roughly $5-10$ compared to the serial version.
 
-For $(N,M) = (4,4)$ and a discount $lambda$ very close to 1, we typically perform about 100 iterations in approximately 5 seconds. For $(5,5)$ boards with $lambda = 0.99$ and tolerance $epsilon = 10^{-1}$, the method converges quickly and allows us to precompute $V^*$ and then simulate very long games.
+For $(N,M) = (4,4)$ and a discount $lambda$ very close to 1, we typically perform about 100 iterations in approximately 5 seconds. For $(5,5)$ boards with $lambda = 0.99$ and tolerance $epsilon = 0.1$, the method converges quickly and allows us to precompute $V^*$ and then simulate very long games.
 
-= Implémentation technique
+= Implementation details
 
-== Board structure
+We now describe some details about our implementation in Rust.
 
 The core data structure is:
 ```rust
@@ -229,45 +233,34 @@ Pieces are represented by two enums:
 
 Placement functions such as `try_place_ph` and `try_place_pr` mutate a `Board` in place and return `Option<usize>` (the number of cleared lines) to represent infeasible moves safely. The reward helper `reward_from_lines` maps this count to the scoring scheme above.
 
-== Finite‑horizon solver in Rust
 
-The finite‑horizon dynamic programming is implemented in `src/finite_horizon.rs`:
-- `value(board, piece, t, horizon, tables, lambda)` recursively computes $V_t (b,p)$ with memoization.
-- We store one `DashMap` per timestep in a `Vec<DashMap<...>>` so that once we move past time $t$, we can clear earlier maps in $O(1)$ by dropping them.
-- `find_best_action` performs the maximization over actions using `rayon::par_iter` to exploit that all candidate actions are independent.
-- `play_optimal_game_finite` uses the already computed `value` tables to simulate a game greedily, reusing the memoized values and displaying only a subset of moves for readability.
+The `try_place_*` functions are the most difficult part of the code, so it is useful to understand one concrete case. Suppose that we have a $pr$ piece and we want to place this piece with the $arrow.bl$ orientation (that is, `Orientation::DownLeft` in the code).
 
-This structure neatly mirrors the mathematical recursion while staying efficient in memory and naturally enabling parallelism.
+```rust
+  Orientation::DownLeft => {
+      if (h0 + 1 <= M as u16) && (h1 + 2 <= M as u16) {
+          let base_height = if h0 > 0 { h1.max(h0 - 1) } else { h1 };
+          board.rows[base_height as usize] |= 1 << (i + 1);
+          board.rows[(base_height + 1) as usize] |= (1 << i) | (1 << (i + 1));
+          board.heights[i] = base_height + 2;
+          board.heights[i + 1] = base_height + 2;
+          Some(detect_full_lines(board))
+      } else {
+          None
+      }
+  }
+```
 
-== Infinite‑horizon solver in Rust
+Here `h0` denotes the height of the first column where $pr$ is placed and `h1` the height of the second column. To choose at which level the piece should be anchored we set
+`base_height = max(h1, h0 - 1)` (with a small correction when `h0 = 0`). Intuitively, the L‑shape must “rest” simultaneously on both columns: the vertical leg sits on top of column 1 at height `h1`, while the horizontal leg extends one cell below the current height `h0` of column 0. Taking the maximum ensures that the piece does not intersect existing blocks in either column.
 
-The infinite‑horizon solver lives in `src/infinite_horizon.rs`:
-- `type VType<N,M> = DashMap<(Board<N,M>, Piece), Value>` stores $V(b,p)$ for visited states.
-- `calculate_max_equation` (and related helpers) implement the Bellman update by enumerating actions for a given state.
-- `ensure_successor_states` enumerates all successor states and inserts them into `VType` if they are new.
-- `value_iteration_infinite(lambda, epsilon, max_iters, &VType)` runs Value Iteration until the change falls below `epsilon` or `max_iters` is reached, printing progress information such as `VI iter ...`.
-- `play_optimal_game_infinite` simulates an “optimal” game by greedily picking the action that maximizes the right‑hand side of the Bellman equation using the converged `VType`.
 
-We again rely on `rayon` to parallelize the per‑iteration loop over states and use `DashMap` to safely share the value table across threads.
-
-== Parallelism and concurrency
-
-Across both solvers, the main parallel patterns are:
-- parallel maximization over actions at a given state (finite and infinite horizon),
-- parallel iteration over the set of current states (infinite horizon),
-- thread‑safe shared maps (`DashMap`) to avoid explicit locking.
-
-This combination makes it possible to exploit many cores effectively, which is critical for exploring large portions of the state space within a reasonable time.
-
-= Horizon infini heuristique
-
-== Motivation: memory bottleneck
+== Truncated‑surface board representation
 
 In the infinite‑horizon setting, the main bottleneck is memory: in principle we must store a value for every visited board configuration and piece. Even if we restrict ourselves to boards reachable from the empty state, the number of distinct boards grows quickly with the depth of exploration and the board size.
 
 To mitigate this, we explored a heuristic that deliberately compresses the board representation while preserving most of the relevant structure for decision‑making.
 
-== Truncated‑surface board representation
 
 The key observation is that, in most games, only the “surface” of the stack matters for placement decisions: deep holes far below the highest occupied cell of a column are rarely re‑opened.
 
@@ -281,8 +274,6 @@ Conceptually, this constructs a “fake board” that is identical to the true b
 
 Despite this bias, decision‑making is still dominated by the local geometry near the surface, so the heuristic can still capture a good policy in practice.
 
-== Empirical impact
-
 Empirically:
 - for $d = 3$, the memory usage is still high on $(5,5)$ boards; we remain limited by the size of the value table.
 - for $d = 2$, the state space shrinks sufficiently to make $(5,5)$ boards tractable with our hardware, while the resulting policy remains reasonable.
@@ -293,27 +284,166 @@ This heuristic is not exact, but it offers a practical trade‑off between memor
 
 We summarize our main empirical findings to illustrate the effect of our design choices.
 
+
+We simulated games with a maximum of 170 pieces for both policies (finite and infinite horizon) on the same sequence of pieces, and obtained:
+- finite‑horizon policy: total reward 190,
+- infinite‑horizon policy: total reward 188.
+
+This small gap suggests that, on this test, the infinite‑horizon policy is slightly less tuned to this particular sequence of future pieces, but overall both policies behave very similarly.
+
+Important: the random seed is fixed, so the sequence of pieces during simulation is exactly the same for both policies. This is crucial to make the comparison meaningful.
+
+
 == Finite horizon
 
-On the reference configuration $(N,M) = (5,5)$:
-- the finite‑horizon solver with memoization and per‑timestep eviction comfortably handles horizons around $H approx 50$ without exhausting memory,
-- with full parallelization of the action maximization, we can push horizons to roughly $H approx 500$ in a few minutes on a multi‑core machine,
-- the resulting policies are empirically very close to optimal: increasing $H$ further yields diminishing returns relative to the computational cost.
+
+```
+=== Finite Horizon (H=170) ===
+=== Starting Optimal Game ===
+Initial board:
+┌─────────┐
+│ · · · · │
+│ · · · · │
+│ · · · · │
+│ · · · · │
+└─────────┘
+  0 1 2 3
+Heights: [0, 0, 0, 0]
+
+...
+
+=== Game Over ===
+Total reward: 190.0
+Final board:
+┌─────────┐
+│ · · · · │
+│ · · · · │
+│ · · · · │
+│ · · █ █ │
+└─────────┘
+  0 1 2 3
+Heights: [0, 0, 1, 1]
+
+real	0m2,004s
+```
+
+And for the $5 times 5$ board for $H = 50$:
+
+```
+=== Game Over ===
+Total reward: 52.0
+Final board:
+┌───────────┐
+│ · · · · · │
+│ · · · · · │
+│ █ █ · · · │
+│ · █ █ █ █ │
+│ · █ █ █ █ │
+└───────────┘
+  0 1 2 3 4
+Heights: [3, 3, 2, 2, 2]
+
+real	3m13,485s
+```
+
+We see that for the $5 times 5$ board the computation time becomes significant; on our machine we are effectively limited to horizons of about $H approx 170$.
 
 These experiments validated both the modeling and the correctness of the implementation, and motivated moving to the infinite‑horizon discounted setting for truly long games.
 
 == Infinite horizon
 
+```
+We converged after 314 iterations with diff max = 0.09935615864053204
+V* avec pièce Ph ≈ 104.1746
+V* avec pièce Pr ≈ 104.2741
+Nombre d'états explorés: 24646
+
+--- Step 170 ---
+Current piece: Ph
+Best action: position=3, orientation=Up
+Expected value: 107.3339
+Lines cleared: 2, Reward: 3.0
+┌─────────┐
+│ · · · · │
+│ · · · · │
+│ · · · · │
+│ █ · · █ │
+└─────────┘
+  0 1 2 3
+Heights: [1, 0, 0, 1]
+
+Total reward: 188.0
+
+real	0m10,034s
+```
+
+The relevant figure here is the average time per iteration, $"time" / "iterations" approx 32 "ms/iteration"$, which is very fast.
+
 For the infinite‑horizon discounted solver:
-- on $(5,5)$ boards with $lambda = 0.99$ and tolerance $epsilon = 10^{-1}$, Value Iteration converges quickly using the incremental exploration strategy, without ever enumerating all boards,
+- on $(5,5)$ boards with $lambda = 0.99$ and tolerance $epsilon = 0.1$, Value Iteration converges quickly using the incremental exploration strategy, without ever enumerating all boards,
 - after convergence, we can simulate very long games (up to millions of pieces) by greedily following the precomputed $V^*$; action selection is $O(1)$ since it only requires a small number of hash‑table lookups and local board updates,
-- for $(4,4)$ boards, the per‑iteration parallelism yields speedups of about $times 5$–$times 10$ and allows us to run around 100 iterations in roughly 5 seconds on a 20‑core machine.
+- for $(4,4)$ boards, the per‑iteration parallelism allows us to run around 100 iterations in roughly 5 seconds on a 20‑core machine.
 
 These results show that our combination of compact board representation, parallelism, and incremental state‑space growth is effective in practice.
 
+== Infinite horizon with heuristics
+
+
+```
+--- Step 2 ---
+Current piece: Pr
+Best action: position=3, orientation=DownLeft
+Expected value: 8.4317
+Lines cleared: 0, Reward: 0.0
+┌───────────┐
+│ · · · · · │
+│ · · · · · │
+│ █ · · · · │
+│ █ · · █ █ │
+│ █ · · · █ │
+└───────────┘
+  0 1 2 3 4
+Heights: [3, 0, 0, 2, 2]
+
+```
+
+With final board after 10 pieces:
+
+```
+We converged after 26 iterations with diff max = 0.13289311494355704
+V* avec pièce Ph ≈ 7.3456
+V* avec pièce Pr ≈ 7.4293
+Nombre d'états explorés: 464610
+
+=== Game Over ===
+Total reward: 153.0
+Final board:
+┌───────────┐
+│ █ █ █ · · │
+│ · · █ █ · │
+│ · █ █ █ █ │
+│ · · █ █ █ │
+│ · · █ █ █ │
+└───────────┘
+```
+
+
+The number of visited states is strongly reduced (it would normally grow beyond one million very quickly), but the quality of the resulting policy is debatable.
+For example, at step 2 the algorithm places the piece $pr$ in a clearly sub‑optimal way because the truncated representation has a poorer long‑term view of the board.
+
+
+= Future Works
+
+
+A natural direction for future work is to run more empirical experiments with several random seeds, in order to obtain a more robust evaluation
+of the policies and understand how well they generalize to unseen sequences of pieces. Another promising idea is to combine the finite‑horizon and
+infinite‑horizon approaches, for example by using the infinite‑horizon value function as a terminal cost in a shorter finite‑horizon dynamic
+program, which could better capture long‑term effects while keeping the tree manageable. Finally, we could explore additional heuristics that
+further improve computational performance (in time and memory) while preserving, as much as possible, the quality of the resulting policy.
+
 = Conclusion
 
-We started from a simple finite‑horizon formulation because we expected Baby‑Tetris games to be short and because finite‑horizon dynamic programming is easy to reason about. The experiments showed the opposite: the agent can play almost indefinitely, so the horizon becomes an artificial limitation rather than an inherent property of the game.
+We  started from a simple finite‑horizon formulation because we expected Baby‑Tetris games to be short and because finite‑horizon dynamic programming is easy to reason about. The experiments showed the opposite: the agent can play almost indefinitely, so the horizon becomes an artificial limitation rather than an inherent property of the game.
 
 This realization led us to an infinite‑horizon discounted formulation solved by Value Iteration, where the dominant design concern is the size of the state space. We addressed this by:
 - using a compact, hash‑friendly board representation,
@@ -322,3 +452,54 @@ This realization led us to an infinite‑horizon discounted formulation solved b
 - and exploring a truncated‑surface heuristic to further reduce memory.
 
 Overall, these design choices produce an implementation that is both conceptually close to the MDP theory taught in class and practically capable of handling non‑trivial board sizes and long games on multi‑core hardware.
+
+#pagebreak()
+
+= Appendix
+
+To be able to reproduce our results and further access the implementation details, we add this tutorial-like appendix.
+
+*Install Rust :*
+
+Execute this command to install Rust (very easy - don't be afraid):
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+*Clone the code :*
+
+```sh
+git clone https://github.com/louis2038/tetrix_code
+```
+
+*Then :*
+
+```
+cd tetrix_code
+```
+
+*Run :*
+```
+cargo run
+```
+
+If you want play with the code, you can change the parameters :
+```rust
+fn main() {
+    // Parameters
+    const N: usize = 4; // is the width
+    const M: usize = 4; // is the height
+    let horizon = 50;
+    let lambda: f64 = 0.99;
+    let epsilon: f64 = 1e-1;
+    let max_iters: usize = 1000;
+    let nbs_simulate_step_infinite = 170;
+    let finite = false;
+    let infinite = true;
+    let seed: u64 = 31;
+    ...
+```
+
+If you want understand the Rust code, you can read the comments, we try to explain everything!
+
+The Heuristic implementation is
