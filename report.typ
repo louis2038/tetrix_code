@@ -19,10 +19,6 @@
 
 )
 
-#show heading.where(level: 1) : head => [#head.body #v(10pt) ]
-#show heading.where(level: 2): head => {text(size: 12pt, [#head.body])}
-
-
 #set heading(numbering: "1.1.")
 
 #import "@preview/cetz:0.4.2"
@@ -512,3 +508,129 @@ The heuristic implementation is on another branch :
 ```sh
 git clone -b heuristic https://github.com/louis2038/tetrix_code
 ```
+
+= Adversarial piece selection
+
+In the previous sections, the next piece was sampled from a fixed distribution and specially from uniform distribution. We now consider an adversarial generator whose objective is to *minimize* the player’s score. This changes the model from an MDP to a *zero-sum discounted stochastic game* (Shapley game).
+
+== Turn-based formulation
+
+A convenient way to make the game structure explicit is to split states into two layers:
+
+- *Adversary states*: the adversary observes the current board $b in BB$ and selects the next piece
+  $
+    p in PP
+  $
+- *Player states*: after the adversary has chosen ($p$), the player observes ($(b,p)$) and selects an action
+  $
+    a in cal(A)_p
+  $
+  which deterministically produces the next board ($b' = g_p (b,a)$) (or ends the game if the placement is infeasible), and yields an immediate reward ($r_p (b,a)$) according to the cleared lines.
+
+This alternating view matches the intuition: the adversary controls which piece arrives, then the player places it.
+
+== Shapley (minimax) Bellman operator
+
+Let $V_A (b)$ be the value at adversary states, and $V_P (b,p)$ at player states. For a discount factor $lambda in (0,1)$, the Shapley equations are:
+
+$
+  V_A (b) = min_(p in cal(P)) V_P (b,p)
+$
+
+$
+V_P (b,p) = max_(a in cal(A)_p) r_p(b,a) + lambda V_A (g_p(b,a)) )
+$
+The key difference with the MDP Bellman operator is the *min* replacing the expectation over pieces. This makes the solution *robust*: it optimizes the guaranteed performance against the worst‑case generator.
+
+A single "merged" update rule can also be written in the player‑state space:
+$
+  V_"new"(b,p) arrow.l max_(a in cal(A)_p) (r_p (b,a) + lambda min{V(g_p (b,a), ph), V(g_p (b,a), pr)})
+$
+which corresponds to an adversary choosing the _next_ piece after the current placement. Both views are equivalent up to an index shift; we prefer the two‑layer form because it makes the alternation explicit and avoids off‑by‑one ambiguities.
+
+=== Computing optimal strategies
+
+The game is finite (bounded board height) and discounted, hence it admits optimal *stationary* strategies:
+
+- adversary strategy:
+  $
+    sigma^* (b) in arg min_(p in cal(P)) V_P (b,p)
+  $
+- player strategy:
+  $
+    pi^* (b,p) in arg max_(a in cal(A)_p) (r_p (b,a) + lambda V_A (g_p (b,a)))
+  $
+
+In practice, we compute $(V_A, V_P)$ by iterative application of the Shapley operator until convergence (a direct analogue of value iteration, with alternating $min$ and $max$).
+
+=== Implementation notes
+
+Compared to the MDP solver, the adversarial solver changes only two aspects:
+
++ *Piece transition*: replace the average over pieces by a minimum.
++ *Policy extraction*: store both the best player action at each $(b,p)$ and the adversary's minimizing choice at each $b$.
+
+All other engineering choices (state encoding, feasibility checks, line clearing, memoization) remain identical.
+
+= Unknown adversary: robust baselines and adaptive exploitation
+
+We now assume the piece generator is *unknown*: it may follow the minimax strategy computed above, or be random, or follow any non‑stationary behavior. The player does not observe the generator's internal rule, only the realized sequence of pieces.
+
+This setting creates a classical trade‑off:
+
+- *Robust play* (minimax) provides a _worst‑case guarantee_ but can be *conservative* when the generator is predictable.
+- *Exploitative play* can achieve higher scores against predictable generators but may perform poorly if the generator becomes adversarial.
+
+== Robust baseline: minimax as a safety net
+
+A first principled answer is to always play $pi^*$ from the stochastic game solution. This guarantees performance against any adversary, including highly adaptive ones. However, it may systematically avoid "risky" configurations that are actually profitable when the generator tends to give favorable pieces.
+
+This explains why robust policies can "play well in the worst case" but "miss opportunities" against weaker or biased generators.
+
+== Hybrid idea: mixture of experts
+
+To combine safety and exploitation, we propose maintaining a small set of candidate policies (experts), for example:
+
+- $pi_"robust"$: the minimax policy from the stochastic game,
+- $pi_"stoch"$: the MDP‑optimal policy from Q1 under i.i.d. pieces (uniform or estimated),
+- $pi_"heur"$: optional hand‑crafted heuristics (e.g., penalize holes, smooth the skyline).
+
+At each decision step, the player selects one expert to follow. The selection rule can be updated online using the observed rewards, with a standard *multiplicative‑weights / Hedge* mechanism:
+
+- keep weights $w_i (t)$ over experts $i$,
+- sample (or choose) expert $i$ proportionally to $w_i (t)$,
+- update $w_i (t+1)$ based on the obtained reward.
+
+The important point is conceptual: this does *not* require the generator to be stationary or stochastic. The guarantee is not "optimality", but rather *low regret* with respect to the best fixed expert in hindsight, which is meaningful precisely when the environment can be adversarial.
+
+== Detecting predictability to switch between robust and exploitative modes
+
+A simpler (and often effective) variant is a two‑mode controller:
+
++ default to $pi_"robust"$,
++ switch to $pi_"stoch"$ when the generator appears biased/predictable.
+
+A lightweight predictability detector can be built by tracking empirical frequencies:
+$
+  hat(q)_t := (\# {ph "observed up to" t}) / t
+$
+If $|hat(q)_t - 1/2|$ exceeds a threshold for long enough, the generator is likely non‑uniform. One can refine this by conditioning on coarse board features (e.g., current max height or skyline class) to detect _contextual_ biases. The switch rule remains simple: exploit when stable bias is detected, otherwise fall back to robust play.
+This yields an intuitive guarantee structure:
+
+- when uncertain, play safe (minimax),
+- when confident the generator is predictable, exploit.
+
+== How to evaluate efficiency
+
+Since there is no single probabilistic model to evaluate against, we propose complementary evaluation protocols:
+
+- *Scenario benchmarking*: test against several generators (uniform random, minimax adversary, biased generator, non‑stationary alternation, etc.) and report discounted return distributions.
+- *Offline oracle gap (fixed horizon)*: for a given realized piece sequence of length $H$, compute the best achievable score with full knowledge of the sequence (dynamic programming offline), and measure the gap of each online strategy.
+- *Expert regret* (for mixture methods): compare the cumulative score to the best expert from the portfolio on the same run.
+
+These measures quantify both robustness (worst‑case) and opportunism (best‑case under structure), which is exactly the objective of Q3.
+
+Si tu veux, je peux aussi :
+
+- te fournir une version *encore plus "collée"* à la mise en page exacte de ton PDF (numérotation, "Contents", paragraphes plus courts),
+- ou intégrer un mini‑paragraphe de transition à la fin de ta section "Infinite‑horizon discounted formulation" pour que la section 4 arrive naturellement.
