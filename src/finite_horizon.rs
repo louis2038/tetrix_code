@@ -4,6 +4,7 @@ use dashmap::DashMap;
 use std::sync::Arc;
 
 use crate::board_logic::*;
+use crate::policy::{PieceSelection, combine_successor_values};
 
 // ===========> The following is the finite horizon version
 
@@ -69,7 +70,9 @@ fn value<const N: usize, const M: usize>(board: Board<N, M>, piece: Piece, t: u3
                     .par_iter() // Iteration in parallel
                     .map(|(_, _, b2, lines_cleared)| {
                         let r = reward_from_lines(*lines_cleared);
-                        let v_next = 0.5 * value(*b2, Piece::Ph, t + 1, horizon, memo) + 0.5 * value(*b2, Piece::Pr, t + 1, horizon, memo);
+                        let v_ph = value(*b2, Piece::Ph, t + 1, horizon, memo);
+                        let v_pr = value(*b2, Piece::Pr, t + 1, horizon, memo);
+                        let v_next = combine_successor_values(PieceSelection::RobustMin, v_ph, v_pr);
                         r + v_next // return the value of this action
                     })
                     .max_by(|a, b| a.partial_cmp(b).unwrap()) // After enumerating all actions and caculate their value with parral iterator, we take the max value
@@ -172,8 +175,9 @@ fn find_best_action<const N: usize, const M: usize>(
                 .par_iter()
                 .map(|(i, o, b2, lines_cleared)| {
                     let r = reward_from_lines(*lines_cleared);
-                    let v_next = 0.5 * value(*b2, Piece::Ph, t + 1, horizon, memo)
-                        + 0.5 * value(*b2, Piece::Pr, t + 1, horizon, memo);
+                    let v_ph = value(*b2, Piece::Ph, t + 1, horizon, memo);
+                    let v_pr = value(*b2, Piece::Pr, t + 1, horizon, memo);
+                    let v_next = combine_successor_values(PieceSelection::RobustMin, v_ph, v_pr);
                     (*i, *o, r + v_next)
                 })
                 .max_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
@@ -198,8 +202,9 @@ fn find_best_action<const N: usize, const M: usize>(
                 .par_iter()
                 .map(|(i, o, b2, lines_cleared)| {
                     let r = reward_from_lines(*lines_cleared);
-                    let v_next = 0.5 * value(*b2, Piece::Ph, t + 1, horizon, memo)
-                        + 0.5 * value(*b2, Piece::Pr, t + 1, horizon, memo);
+                    let v_ph = value(*b2, Piece::Ph, t + 1, horizon, memo);
+                    let v_pr = value(*b2, Piece::Pr, t + 1, horizon, memo);
+                    let v_next = combine_successor_values(PieceSelection::RobustMin, v_ph, v_pr);
                     (*i, *o, r + v_next)
                 })
                 .max_by(|a, b| a.2.partial_cmp(&b.2).unwrap())

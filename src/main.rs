@@ -1,10 +1,12 @@
 mod board_logic;
 mod finite_horizon;
 mod infinite_horizon;
+mod policy;
 
 use board_logic::*;
 
 use infinite_horizon::{VType, play_optimal_game_infinite, value_iteration_infinite};
+use policy::PieceSelection;
 
 use finite_horizon::play_optimal_game_finite;
 
@@ -25,6 +27,7 @@ fn main() {
     let infinite = true;
     let seed: u64 = 31;
     let board: Board<N, M> = Board::new();
+    let robust = true;
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
 
@@ -44,12 +47,18 @@ fn main() {
     // Mode horizon infini
     if infinite {
         println!("=== Horizon Infini (lambda={}) ===", lambda);
+        let selection = if robust {
+            PieceSelection::RobustMin
+        } else {
+            PieceSelection::UniformExpected
+        };
+        let adversarial_generator = robust;
 
         let value_star: VType<N, M> = DashMap::new();
         value_star.insert((board, Piece::Ph), 0.0);
         value_star.insert((board, Piece::Pr), 0.0);
 
-        value_iteration_infinite(lambda, epsilon, max_iters, &value_star);
+        value_iteration_infinite(selection, lambda, epsilon, max_iters, &value_star);
 
         let v_star_ph = value_star
             .get(&(board, Piece::Ph))
@@ -76,9 +85,11 @@ fn main() {
         play_optimal_game_infinite(
             board,
             initial_piece,
+            selection,
             lambda,
             nbs_simulate_step_infinite,
             &value_star,
+            adversarial_generator,
             &mut rng_sim,
         );
     }

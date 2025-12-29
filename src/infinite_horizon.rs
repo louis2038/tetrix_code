@@ -6,6 +6,7 @@ use crate::board_logic::{
     Board, Orientation, Piece, Value, is_losing_state, reward_from_lines, try_place_ph,
     try_place_pr,
 };
+use crate::policy::{PieceSelection, discounted_continuation};
 
 // This type is our V (b, p), but because we have a lot of states b, we use a HashMap, and because we want to parallelize the algo, we use a concurrent HashMap called DashMap.
 pub type VType<const N: usize, const M: usize> = DashMap<(Board<N, M>, Piece), Value>;
@@ -22,6 +23,7 @@ fn ensure_successor_states<const N: usize, const M: usize>(v: &VType<N, M>, b2: 
 fn calculate_max_equation<const N: usize, const M: usize>(
     board: Board<N, M>,
     piece: Piece,
+    selection: PieceSelection,
     lambda: f64,
     value: &VType<N, M>,
 ) -> Value {
@@ -44,7 +46,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
                     let r = reward_from_lines(lines);
                     let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                     let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                    let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                    let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
                     if q > best {
                         best = q;
                     }
@@ -60,7 +62,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
                         let r = reward_from_lines(lines);
                         let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                         let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                        let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                        let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
                         if q > best {
                             best = q;
                         }
@@ -84,7 +86,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
                             let r = reward_from_lines(lines);
                             let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                             let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                            let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                            let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
                             if q > best {
                                 best = q;
                             }
@@ -108,6 +110,7 @@ fn calculate_max_equation<const N: usize, const M: usize>(
 //The key value of this value hashmap is (board, piece), so we can enumerate all possible boards state by enumerating all keys of the hashmap.
 // To be clear we enumerate the possible reachable board states on the go ! And not before. Of course we need to ensure that we enumerate all board before finishing the iteration, for that we compare the size of the hashmap before and after the iteration, if the size change we need to do another iteration.
 pub fn value_iteration_infinite<const N: usize, const M: usize>(
+    selection: PieceSelection,
     lambda: f64,
     epsilon: f64,
     max_iters: usize,
@@ -124,7 +127,7 @@ pub fn value_iteration_infinite<const N: usize, const M: usize>(
         let results: Vec<((Board<N, M>, Piece), Value)> = states
             .par_iter()
             .map(|(b, p)| {
-                let new = calculate_max_equation(*b, *p, lambda, value);
+                let new = calculate_max_equation(*b, *p, selection, lambda, value);
                 ((*b, *p), new)
             })
             .collect();
@@ -159,6 +162,7 @@ pub fn value_iteration_infinite<const N: usize, const M: usize>(
 fn find_best_action_infinite<const N: usize, const M: usize>(
     board: Board<N, M>,
     piece: Piece,
+    selection: PieceSelection,
     lambda: f64,
     value: &VType<N, M>,
 ) -> Option<(usize, Orientation, Value)> {
@@ -177,7 +181,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
                     let r = reward_from_lines(lines);
                     let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                     let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                    let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                    let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
 
                     if best_action.is_none() || q > best_action.unwrap().2 {
                         best_action = Some((i, Orientation::Up, q));
@@ -193,7 +197,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
                         let r = reward_from_lines(lines);
                         let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                         let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                        let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                        let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
 
                         if best_action.is_none() || q > best_action.unwrap().2 {
                             best_action = Some((i, Orientation::Right, q));
@@ -216,7 +220,7 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
                             let r = reward_from_lines(lines);
                             let v_ph = value.get(&(b2, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
                             let v_pr = value.get(&(b2, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
-                            let q = r + lambda * 0.5 * v_ph + lambda * 0.5 * v_pr;
+                            let q = r + discounted_continuation(selection, lambda, v_ph, v_pr);
 
                             if best_action.is_none() || q > best_action.unwrap().2 {
                                 best_action = Some((i, o, q));
@@ -231,13 +235,24 @@ fn find_best_action_infinite<const N: usize, const M: usize>(
     best_action
 }
 
+fn choose_adversarial_piece<const N: usize, const M: usize>(
+    board: Board<N, M>,
+    value: &VType<N, M>,
+) -> Piece {
+    let v_ph = value.get(&(board, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
+    let v_pr = value.get(&(board, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
+    if v_ph <= v_pr { Piece::Ph } else { Piece::Pr }
+}
+
 // This function simulates a game using the optimal policy V* computed by value iteration
 pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
     mut board: Board<N, M>,
     initial_piece: Piece,
+    selection: PieceSelection,
     lambda: f64,
     num_steps: u32,
     value: &VType<N, M>,
+    adversarial_generator: bool,
     rng: &mut rand::rngs::StdRng,
 ) {
     let mut current_piece = initial_piece;
@@ -263,7 +278,7 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
         }
 
         if let Some((pos, orientation, expected_value)) =
-            find_best_action_infinite(board, current_piece, lambda, value)
+            find_best_action_infinite(board, current_piece, selection, lambda, value)
         {
             last_pos = Some(pos);
             last_orientation = Some(orientation);
@@ -295,7 +310,9 @@ pub fn play_optimal_game_infinite<const N: usize, const M: usize>(
                 println!();
             }
 
-            current_piece = if rng.random_bool(0.5) {
+            current_piece = if adversarial_generator {
+                choose_adversarial_piece(board, value)
+            } else if rng.random_bool(0.5) {
                 Piece::Ph
             } else {
                 Piece::Pr
