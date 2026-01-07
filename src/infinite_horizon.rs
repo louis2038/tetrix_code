@@ -10,6 +10,7 @@ use crate::policy::{PieceSelection, discounted_continuation};
 
 // This type is our V (b, p), but because we have a lot of states b, we use a HashMap, and because we want to parallelize the algo, we use a concurrent HashMap called DashMap.
 pub type VType<const N: usize, const M: usize> = DashMap<(Board<N, M>, Piece), Value>;
+pub type WorstCaseBoardValue<const N: usize, const M: usize> = DashMap<Board<N, M>, Value>;
 
 /// S'assure que les deux états successeurs (b2, Ph) et (b2, Pr) existent dans la table.
 /// Si absents, ils sont initialisés à 0 (cohérent avec V0 = 0).
@@ -242,6 +243,106 @@ fn choose_adversarial_piece<const N: usize, const M: usize>(
     let v_ph = value.get(&(board, Piece::Ph)).map(|r| *r).unwrap_or(0.0);
     let v_pr = value.get(&(board, Piece::Pr)).map(|r| *r).unwrap_or(0.0);
     if v_ph <= v_pr { Piece::Ph } else { Piece::Pr }
+}
+
+fn policy_step<const N: usize, const M: usize>(
+    board: Board<N, M>,
+    piece: Piece,
+    policy_selection: PieceSelection,
+    lambda: f64,
+    policy_value: &VType<N, M>,
+) -> Option<(Board<N, M>, Value)> {
+    let (pos, orientation, _) =
+        find_best_action_infinite(board, piece, policy_selection, lambda, policy_value)?;
+
+    let mut b2 = board;
+    let lines_cleared = match piece {
+        Piece::Ph => try_place_ph(&mut b2, pos, orientation),
+        Piece::Pr => try_place_pr(&mut b2, pos, orientation),
+    }?;
+
+    let reward = reward_from_lines(lines_cleared);
+    Some((b2, reward))
+}
+
+fn worst_case_backup_for_board<const N: usize, const M: usize>(
+    board: Board<N, M>,
+    policy_selection: PieceSelection,
+    lambda: f64,
+    policy_value: &VType<N, M>,
+    worst_case_value: &WorstCaseBoardValue<N, M>,
+) -> Value {
+    let q_for_piece = |piece: Piece| -> Value {
+        let Some((b2, reward)) = policy_step(board, piece, policy_selection, lambda, policy_value)
+        else {
+            return 0.0;
+        };
+
+        worst_case_value.entry(b2).or_insert(0.0);
+        let cont = worst_case_value.get(&b2).map(|r| *r).unwrap_or(0.0);
+        reward + lambda * cont
+    };
+
+    q_for_piece(Piece::Ph).min(q_for_piece(Piece::Pr))
+}
+
+// Worst-case discounted value starting from an *adversary state* (board only) when the player
+// follows the greedy policy induced by `policy_value` with its associated `policy_selection`.
+//
+// This computes the adversary's best response (optimal piece choice at each step) against that
+// fixed policy:
+//   W(b) = min_p [ r(b,p,π(b,p)) + λ W(b') ].
+pub fn evaluate_policy_worst_case_discounted<const N: usize, const M: usize>(
+    initial_board: Board<N, M>,
+    policy_selection: PieceSelection,
+    lambda: f64,
+    epsilon: f64,
+    max_iters: usize,
+    policy_value: &VType<N, M>,
+) -> Value {
+    let worst_case_value: WorstCaseBoardValue<N, M> = DashMap::new();
+    worst_case_value.insert(initial_board, 0.0);
+
+    for iter in 0..max_iters {
+        let size_before = worst_case_value.len();
+        let boards: Vec<Board<N, M>> = worst_case_value.iter().map(|e| *e.key()).collect();
+
+        let results: Vec<(Board<N, M>, Value)> = boards
+            .par_iter()
+            .map(|b| {
+                let new = worst_case_backup_for_board(
+                    *b,
+                    policy_selection,
+                    lambda,
+                    policy_value,
+                    &worst_case_value,
+                );
+                (*b, new)
+            })
+            .collect();
+
+        let mut diff_max = 0.0;
+        for (b, new) in results {
+            let old = worst_case_value.get(&b).map(|r| *r).unwrap_or(0.0);
+            let diff = (new - old).abs();
+            if diff > diff_max {
+                diff_max = diff;
+            }
+            worst_case_value.insert(b, new);
+        }
+
+        let size_after = worst_case_value.len();
+        println!("WC eval iter {iter}, diff max = {diff_max:.6}, number of boards = {size_after}");
+
+        if diff_max < epsilon && size_before == size_after {
+            break;
+        }
+    }
+
+    worst_case_value
+        .get(&initial_board)
+        .map(|r| *r)
+        .unwrap_or(0.0)
 }
 
 // This function simulates a game using the optimal policy V* computed by value iteration

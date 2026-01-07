@@ -1,5 +1,4 @@
 #import "@preview/physica:0.9.4": *
-#import "@preview/cetz:0.4.0": canvas
 #import "@preview/dashy-todo:0.0.3": todo
 
 #set quote(block: true)
@@ -9,7 +8,7 @@
 #set text(lang: "en")
 
 #import "@preview/problemst:0.1.0": pset
-#import "@preview/cetz:0.2.2": canvas, plot
+#import "@preview/cetz:0.4.2": canvas
 
 #show: pset.with(
   class: "OUU",
@@ -18,6 +17,9 @@
   date: datetime.today(),
 
 )
+//#show heading.where(level: 1) : head => [#head.body #v(10pt) ]
+//#show heading.where(level: 2): head => {text(size: 12pt, [#head.body])}
+
 
 #set heading(numbering: "1.1.")
 
@@ -44,6 +46,7 @@
 })
 
 We study Baby‑Tetris as a Markov Decision Process (MDP) and design two solvers: a finite‑horizon dynamic programming baseline and an infinite‑horizon discounted #smallcaps[ValueIteration] algorithm, plus a memory‑reduction heuristic. Beyond describing the algorithms, we focus on why we made these design choices and how they interact with the implementation (board structure, parallelism, and memory usage).
+
 
 #outline()
 
@@ -509,9 +512,11 @@ The heuristic implementation is on another branch :
 git clone -b heuristic https://github.com/louis2038/tetrix_code
 ```
 
+#pagebreak()
+
 = Adversarial piece selection
 
-In the previous sections, the next piece was sampled from a fixed distribution and specially from uniform distribution. We now consider an adversarial generator whose objective is to *minimize* the player’s score. This changes the model from an MDP to a *zero-sum discounted stochastic game* (Shapley game).
+In the previous sections, the next piece was sampled from a fixed distribution and specially from uniform distribution. We now consider an adversarial generator whose objective is to *minimize* the player’s score. This changes the model from an MDP to a *zero-sum discounted stochastic game*. /* (Shapley game).*/
 
 == Turn-based formulation
 
@@ -529,7 +534,7 @@ A convenient way to make the game structure explicit is to split states into two
 
 This alternating view matches the intuition: the adversary controls which piece arrives, then the player places it.
 
-== Shapley (minimax) Bellman operator
+== /*Shapley*/ Redefined (minimax) Bellman operator
 
 Let $V_A (b)$ be the value at adversary states, and $V_P (b,p)$ at player states. For a discount factor $lambda in (0,1)$, the Shapley equations are:
 
@@ -538,41 +543,44 @@ $
 $
 
 $
-V_P (b,p) = max_(a in cal(A)_p) r_p(b,a) + lambda V_A (g_p(b,a)) )
+V_P (b,p) = max_(a in cal(A)_p) r_p (b,a) + lambda V_A (g_p(b,a)) )
 $
 The key difference with the MDP Bellman operator is the *min* replacing the expectation over pieces. This makes the solution *robust*: it optimizes the guaranteed performance against the worst‑case generator.
 
 A single "merged" update rule can also be written in the player‑state space:
 $
-  V_"new"(b,p) arrow.l max_(a in cal(A)_p) (r_p (b,a) + lambda min{V(g_p (b,a), ph), V(g_p (b,a), pr)})
+  V_"new" (b,p) arrow.l max_(a in cal(A)_p) (r_p (b,a) + lambda min{V(g_p (b,a), ph), V(g_p (b,a), pr)})
 $
 which corresponds to an adversary choosing the _next_ piece after the current placement. Both views are equivalent up to an index shift; we prefer the two‑layer form because it makes the alternation explicit and avoids off‑by‑one ambiguities.
 
-=== Computing optimal strategies
+To see that this formulation describes a zero-sum game, we can consider an equivalent formulation for the adverserial gain:
 
-The game is finite (bounded board height) and discounted, hence it admits optimal *stationary* strategies:
+$
+  V_A (b) := min_(p in cal(P)) V_P (b,p) = - max_(p in cal(P)) -V_P (b,p)
+$
 
-- adversary strategy:
-  $
-    sigma^* (b) in arg min_(p in cal(P)) V_P (b,p)
-  $
-- player strategy:
-  $
-    pi^* (b,p) in arg max_(a in cal(A)_p) (r_p (b,a) + lambda V_A (g_p (b,a)))
-  $
+Hence, we can understand the adversary's gain to exactly mirror the player's gain, which results in a zero-sum game.
 
-In practice, we compute $(V_A, V_P)$ by iterative application of the Shapley operator until convergence (a direct analogue of value iteration, with alternating $min$ and $max$).
+== Computing optimal strategies and implementation
 
-=== Implementation notes
+We compute optimal stationary strategies $(sigma^*, pi^*)$ by value iteration with alternating $min$ and $max$ operators until convergence. Implementation differs from the MDP solver in two aspects: the *piece transition* uses a minimum instead of an average, and *policy extraction* stores both player actions and adversary piece choices. All other components (state encoding, feasibility checks, line clearing, memoization) remain unchanged.
 
-Compared to the MDP solver, the adversarial solver changes only two aspects:
+To quantify the benefit of robust planning, we compared two policies against an optimal adversary on a $4 times 4$ board with $lambda = 0.99$. The *classic policy (uniform MDP)* uses the backup
+$
+  V_"new" (b,p) = max_(a in cal(A)_p) (r_p (b,a) + lambda (0.5 V(g_p (b,a), ph) + 0.5 V(g_p (b,a), pr))),
+$
+while the *robust policy (minimax)* uses
+$
+  V_"new" (b,p) = max_(a in cal(A)_p) (r_p (b,a) + lambda min{V(g_p (b,a), ph), V(g_p (b,a), pr)}).
+$
 
-+ *Piece transition*: replace the average over pieces by a minimum.
-+ *Policy extraction*: store both the best player action at each $(b,p)$ and the adversary's minimizing choice at each $b$.
+We evaluated each policy by computing its exact worst‑case value
+$
+  W(b) = min_(p in cal(P)) (r(b,p,pi(b,p)) + lambda W(b')),
+$
+which gives the guaranteed discounted return when the adversary responds optimally. Results: the classic policy achieves $W(emptyset) approx 73.31$, while the robust policy achieves $W(emptyset) approx 94.01$. This confirms that policies optimized for the average case are vulnerable to adversarial exploitation, whereas minimax planning provides strong worst‑case guarantees. Conversely, the robust policy underperforms against a uniform generator, as it sacrifices expected performance for robustness.
 
-All other engineering choices (state encoding, feasibility checks, line clearing, memoization) remain identical.
-
-= Unknown adversary: robust baselines and adaptive exploitation
+= Unknown piece distributions
 
 We now assume the piece generator is *unknown*: it may follow the minimax strategy computed above, or be random, or follow any non‑stationary behavior. The player does not observe the generator's internal rule, only the realized sequence of pieces.
 
@@ -587,50 +595,71 @@ A first principled answer is to always play $pi^*$ from the stochastic game solu
 
 This explains why robust policies can "play well in the worst case" but "miss opportunities" against weaker or biased generators.
 
-== Hybrid idea: mixture of experts
 
-To combine safety and exploitation, we propose maintaining a small set of candidate policies (experts), for example:
+== Correlation‑aware policy for unknown generators
 
-- $pi_"robust"$: the minimax policy from the stochastic game,
-- $pi_"stoch"$: the MDP‑optimal policy from Q1 under i.i.d. pieces (uniform or estimated),
-- $pi_"heur"$: optional hand‑crafted heuristics (e.g., penalize holes, smooth the skyline).
+We propose a *correlation‑aware policy* for the "unknown generator" setting, where the next piece distribution is not assumed to be uniform and may depend on the current board geometry. The core idea is to *learn online* a conditional model of the next piece given a compact description of the board surface, and to periodically *re‑solve* the induced MDP using this learned model.
 
-At each decision step, the player selects one expert to follow. The selection rule can be updated online using the observed rewards, with a standard *multiplicative‑weights / Hedge* mechanism:
+=== Surface features and online estimator
 
-- keep weights $w_i (t)$ over experts $i$,
-- sample (or choose) expert $i$ proportionally to $w_i (t)$,
-- update $w_i (t+1)$ based on the obtained reward.
-
-The important point is conceptual: this does *not* require the generator to be stationary or stochastic. The guarantee is not "optimality", but rather *low regret* with respect to the best fixed expert in hindsight, which is meaningful precisely when the environment can be adversarial.
-
-== Detecting predictability to switch between robust and exploitative modes
-
-A simpler (and often effective) variant is a two‑mode controller:
-
-+ default to $pi_"robust"$,
-+ switch to $pi_"stoch"$ when the generator appears biased/predictable.
-
-A lightweight predictability detector can be built by tracking empirical frequencies:
+Let $b$ be a board configuration and let $phi(b)$ denote a discrete "surface signature", e.g., the column‑height vector (or a reduced variant such as height differences). For each signature $x = phi(b)$, we maintain two counters $n_x^(ph)$ and $n_x^(pr)$, recording how often the next piece was $ph$ or $pr$ when the surface signature was $x$. To avoid over‑confidence on rarely observed signatures, we use a simple smoothed estimator (Beta–Bernoulli posterior mean):
 $
-  hat(q)_t := (\# {ph "observed up to" t}) / t
+  hat(P)(ph | x) = (n_x^(ph) + alpha) / (n_x^(ph) + n_x^(pr) + alpha + beta), quad
+  hat(P)(pr | x) = 1 - hat(P)(ph | x),
 $
-If $|hat(q)_t - 1/2|$ exceeds a threshold for long enough, the generator is likely non‑uniform. One can refine this by conditioning on coarse board features (e.g., current max height or skyline class) to detect _contextual_ biases. The switch rule remains simple: exploit when stable bias is detected, otherwise fall back to robust play.
-This yields an intuitive guarantee structure:
+with $alpha = beta = 1$ (uniform prior) as a conservative default. Online updates are straightforward: at time $t$, we compute $x_t = phi(b_t)$, and once the next piece $p_(t+1)$ is revealed, we increment the corresponding counter for $x_t$. This yields a lightweight, incremental estimate of correlations between surface patterns and the generator's next choice.
 
-- when uncertain, play safe (minimax),
-- when confident the generator is predictable, exploit.
+=== Periodic replanning with a learned transition model
 
-== How to evaluate efficiency
+Using $hat(P)(dot | phi(dot))$, we define an induced transition model where the next piece distribution depends on the successor surface. Concretely, after playing action $a$ in state $(b,p)$, we obtain $b' = g_p (b,a)$, and the next piece is drawn according to $hat(P)(dot | phi(b'))$. This gives a well‑defined discounted MDP (for a fixed estimator snapshot), and we can solve it with the same Value Iteration machinery as in the i.i.d. case, except that the uniform average over pieces is replaced by the learned conditional probabilities in the Bellman update.
 
-Since there is no single probabilistic model to evaluate against, we propose complementary evaluation protocols:
+To keep computation bounded while remaining adaptive, we adopt a *blockwise online loop*: we start with the *robust minimax policy*, then every $K$ moves (e.g., $K = 10$) we *freeze the current estimator* and recompute the full policy by running Value Iteration under the corresponding induced transition model.
+This means compute this equation:
+$
+  V_"new" (b,p) = max_(a in cal(A)_p) (r_p (b,a) + lambda ( hat(P)(ph | phi(b)) V(g_p (b,a), ph) + hat(P)(pr | phi(b)) V(g_p (b,a), pr)))
+$
+The agent then follows this updated policy for the next block, while continuing to collect statistics in the background for the next replanning step.
 
-- *Scenario benchmarking*: test against several generators (uniform random, minimax adversary, biased generator, non‑stationary alternation, etc.) and report discounted return distributions.
-- *Offline oracle gap (fixed horizon)*: for a given realized piece sequence of length $H$, compute the best achievable score with full knowledge of the sequence (dynamic programming offline), and measure the gap of each online strategy.
-- *Expert regret* (for mixture methods): compare the cumulative score to the best expert from the portfolio on the same run.
+=== Practical note: a lightweight approximation
 
-These measures quantify both robustness (worst‑case) and opportunism (best‑case under structure), which is exactly the objective of Q3.
+In settings where full replanning is too expensive, one can also derive a cheaper approximation by keeping a fixed value function (e.g., from the uniform model) and performing a one‑step action selection that reweights successor values using $hat(P)(dot | phi(b'))$. This is best viewed as a heuristic "policy improvement" step rather than solving the true fixed‑point equation, and we therefore use it only as an implementation fallback.
 
-Si tu veux, je peux aussi :
+=== The role of pseudo‑counts $alpha$ and $beta$
 
-- te fournir une version *encore plus "collée"* à la mise en page exacte de ton PDF (numérotation, "Contents", paragraphes plus courts),
-- ou intégrer un mini‑paragraphe de transition à la fin de ta section "Infinite‑horizon discounted formulation" pour que la section 4 arrive naturellement.
+In the estimator
+$
+  hat(P)(ph | x) = (n_x^("Ph") + alpha) / (n_x^("Ph") + n_x^("Pr") + alpha + beta),
+$
+$alpha$ and $beta$ are *pseudo‑counts* (a prior) whose goal is to *avoid extreme probabilities when a surface signature $x$ has been observed only a few times*.
+
+*Why we need them (simple example):*
+
+Assume we have a surface signature $x$ that we have seen *only once* so far, and the next piece happened to be $ph$.
+
+- Counts: $n_x^("Ph") = 1$, $n_x^("Pr") = 0$
+
+*Without* $alpha, beta$:
+$
+  hat(P)(ph | x) = 1/1 = 1, quad hat(P)(pr | x) = 0.
+$
+This would mean: _"Whenever I see this surface, I am certain the next piece is_ $ph$_."_
+That is clearly too confident from a single sample.
+
+*With* $alpha = beta = 1$:
+$
+  hat(P)(ph | x) = (1 + 1) / (1 + 0 + 1 + 1) = 2/3, quad
+  hat(P)(pr | x) = (0 + 1) / (1 + 0 + 1 + 1) = 1/3.
+$
+Now the estimate says: _"_ $ph$ _seems more likely than_ $pr$ _for this surface, but I'm not sure yet."_
+
+*How confidence grows with data:*
+
+Suppose later we see the same surface $x$ 10 times total and the next piece is always $ph$:
+
+- $n_x^("Ph") = 10$, $n_x^("Pr") = 0$
+
+With $alpha = beta = 1$:
+$
+  hat(P)(ph | x) = (10 + 1) / (10 + 0 + 2) = 11/12 approx 0.92.
+$
+So the probability becomes close to 1 *only after repeated evidence*, which is what we want.

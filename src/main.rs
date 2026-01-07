@@ -5,7 +5,10 @@ mod policy;
 
 use board_logic::*;
 
-use infinite_horizon::{VType, play_optimal_game_infinite, value_iteration_infinite};
+use infinite_horizon::{
+    VType, evaluate_policy_worst_case_discounted, play_optimal_game_infinite,
+    value_iteration_infinite,
+};
 use policy::PieceSelection;
 
 use finite_horizon::play_optimal_game_finite;
@@ -28,6 +31,7 @@ fn main() {
     let seed: u64 = 31;
     let board: Board<N, M> = Board::new();
     let robust = true;
+    let compare_policies_under_optimal_adversary = true;
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
 
@@ -47,6 +51,54 @@ fn main() {
     // Mode horizon infini
     if infinite {
         println!("=== Horizon Infini (lambda={}) ===", lambda);
+
+        if compare_policies_under_optimal_adversary {
+            let value_classic: VType<N, M> = DashMap::new();
+            value_classic.insert((board, Piece::Ph), 0.0);
+            value_classic.insert((board, Piece::Pr), 0.0);
+            value_iteration_infinite(
+                PieceSelection::UniformExpected,
+                lambda,
+                epsilon,
+                max_iters,
+                &value_classic,
+            );
+
+            let value_robust: VType<N, M> = DashMap::new();
+            value_robust.insert((board, Piece::Ph), 0.0);
+            value_robust.insert((board, Piece::Pr), 0.0);
+            value_iteration_infinite(
+                PieceSelection::RobustMin,
+                lambda,
+                epsilon,
+                max_iters,
+                &value_robust,
+            );
+
+            let worst_classic = evaluate_policy_worst_case_discounted(
+                board,
+                PieceSelection::UniformExpected,
+                lambda,
+                epsilon,
+                max_iters,
+                &value_classic,
+            );
+            let worst_robust = evaluate_policy_worst_case_discounted(
+                board,
+                PieceSelection::RobustMin,
+                lambda,
+                epsilon,
+                max_iters,
+                &value_robust,
+            );
+
+            println!();
+            println!("=== Worst-case discounted value (adversary best response) ===");
+            println!("Classic policy (uniform MDP)  : {:.6}", worst_classic);
+            println!("Robust policy (max-min game)  : {:.6}", worst_robust);
+            return;
+        }
+
         let selection = if robust {
             PieceSelection::RobustMin
         } else {
