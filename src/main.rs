@@ -93,9 +93,9 @@ fn main() {
             );
 
             println!();
-            println!("=== Worst-case discounted value (adversary best response) ===");
-            println!("Classic policy (uniform MDP)  : {:.6}", worst_classic);
-            println!("Robust policy (max-min game)  : {:.6}", worst_robust);
+            println!("=== Worst-case discounted value ===");
+            println!("Classic policy : {}", worst_classic);
+            println!("Robust policy : {}", worst_robust);
             return;
         }
 

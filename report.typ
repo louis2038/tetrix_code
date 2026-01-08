@@ -133,7 +133,7 @@ We approximate $V^*_lambda$ using the standard #smallcaps("ValueIteration") to c
 
 Because the bottleneck is the size of the state space $BB times PP$, we choose Value Iteration instead of Policy Iteration: we only store scalar values per state, and we can grow the set of visited states incrementally, which fits better with our on‑the‑fly exploration strategy (see below).
 
-= Horizon fini
+= Finite horizon
 
 
 We deliberately started with the finite‑horizon case. The idea was:
@@ -536,7 +536,7 @@ This alternating view matches the intuition: the adversary controls which piece 
 
 == /*Shapley*/ Redefined (minimax) Bellman operator
 
-Let $V_A (b)$ be the value at adversary states, and $V_P (b,p)$ at player states. For a discount factor $lambda in (0,1)$, the Shapley equations are:
+Let $V_A (b)$ be the value at adversary states, and $V_P (b,p)$ at player states. For a discount factor $lambda in (0,1)$, the /*Shapley*/ modified Bellman equations are:
 
 $
   V_A (b) = min_(p in cal(P)) V_P (b,p)
@@ -549,7 +549,7 @@ The key difference with the MDP Bellman operator is the *min* replacing the expe
 
 A single "merged" update rule can also be written in the player‑state space:
 $
-  V_"new" (b,p) arrow.l max_(a in cal(A)_p) (r_p (b,a) + lambda min{V(g_p (b,a), ph), V(g_p (b,a), pr)})
+  V_"new" (b,p) arrow.l max_(a in cal(A)_p) (r_p (b,a) + lambda min_p {V(g_p (b,a), ph), V(g_p (b,a), pr)})
 $
 which corresponds to an adversary choosing the _next_ piece after the current placement. Both views are equivalent up to an index shift; we prefer the two‑layer form because it makes the alternation explicit and avoids off‑by‑one ambiguities.
 
@@ -578,7 +578,12 @@ We evaluated each policy by computing its exact worst‑case value
 $
   W(b) = min_(p in cal(P)) (r(b,p,pi(b,p)) + lambda W(b')),
 $
-which gives the guaranteed discounted return when the adversary responds optimally. Results: the classic policy achieves $W(emptyset) approx 73.31$, while the robust policy achieves $W(emptyset) approx 94.01$. This confirms that policies optimized for the average case are vulnerable to adversarial exploitation, whereas minimax planning provides strong worst‑case guarantees. Conversely, the robust policy underperforms against a uniform generator, as it sacrifices expected performance for robustness.
+which gives the guaranteed discounted return when the adversary responds optimally. Results: the classic policy achieves, starting from the empty board, $W(emptyset) approx 73.31$, while the robust policy achieves $W(emptyset) approx 94.01$. This confirms that policies optimized for the average case are vulnerable to adversarial exploitation, whereas minimax planning provides strong worst‑case guarantees. Conversely, the robust policy underperforms against a uniform generator, as it sacrifices expected performance for robustness.
+
+The implementation of this new policy is describe in an other branch :
+```sh
+git clone -b Q2_3 https://github.com/louis2038/tetrix_code
+```
 
 = Unknown piece distributions
 
@@ -588,8 +593,6 @@ This setting creates a classical trade‑off:
 
 - *Robust play* (minimax) provides a _worst‑case guarantee_ but can be *conservative* when the generator is predictable.
 - *Exploitative play* can achieve higher scores against predictable generators but may perform poorly if the generator becomes adversarial.
-
-== Robust baseline: minimax as a safety net
 
 A first principled answer is to always play $pi^*$ from the stochastic game solution. This guarantees performance against any adversary, including highly adaptive ones. However, it may systematically avoid "risky" configurations that are actually profitable when the generator tends to give favorable pieces.
 
@@ -663,3 +666,50 @@ $
   hat(P)(ph | x) = (10 + 1) / (10 + 0 + 2) = 11/12 approx 0.92.
 $
 So the probability becomes close to 1 *only after repeated evidence*, which is what we want.
+
+== Hybrid idea: detecting predictability to switch between policies
+
+To combine safety and exploitation, we propose maintaining three candidate policies:
+
+- $pi_"robust"$: the minimax policy from the stochastic game (assumes worst‑case adversary),
+- $pi_"corr"$: the MDP policy that exploits correlations between pieces,
+- $pi_"bias"$: the MDP policy that exploits global piece frequency bias (detects if the adversary prefers one piece in general, e.g., $ph$ appears 70% of the time).
+
+The key idea is to switch between these policies based on *what kind of predictability* is detected in the generator's behavior.
+
+=== Predictability detectors
+
+We build lightweight statistical detectors:
+
+*Global frequency detector:* Track empirical piece frequencies
+$
+  hat(q)_t := (\# {ph "observed up to" t}) / t
+$
+If $|hat(q)_t - 1/2|$ exceeds a threshold $epsilon$ (e.g., 0.15) for long enough, the generator exhibits a simple bias → use $pi_"bias"$.
+
+*Correlation detector:* Track conditional frequencies $PP(p_(t+1) = pr | p_t = ph)$. If these deviate significantly from the marginals, patterns exist → use $pi_"corr"$.
+
+*Default:* If no stable bias or pattern is detected, fall back to $pi_"robust"$ (safe play).
+
+The switch rule can be implemented in several ways:
+- Execute all three MDPs on the last $k$ observed transitions and select the one with highest retrospective score,
+- Use simple statistical thresholds on the detectors,
+- Train separate policies for different bias levels (e.g., 50‑50, 66‑33, 75‑25, 85‑15) and select the closest match.
+
+This yields an intuitive guarantee structure:
+- when uncertain, play safe (minimax),
+- when confident the generator is predictable (bias or correlation), exploit accordingly.
+
+=== Why not multiplicative weights?
+
+A natural alternative would be a *multiplicative‑weights / Hedge* mechanism over experts: maintain weights $w_i (t)$, select expert $i$ proportionally to $w_i (t)$, and update weights based on observed rewards. For instance, when the player successfully completes a line, this indicates the expert made an incorrect prediction because the adversary lose, so we decrease the corresponding weights proportionally. This approach has the advantage of requiring *no assumptions* about the generator and guarantees low regret with respect to the best fixed expert in hindsight.
+
+However, in Tetris this is problematic: rewards (line clears) are extremely sparse. The agent completes a line very rarely, making it difficult to distinguish which expert is performing well. A weighted expert approach would thus converge too slowly or remain uninformative. Our detector‑based switching exploits domain knowledge (piece frequencies, correlations) to make faster, more meaningful decisions.
+
+== How to evaluate efficiency
+
+Since there is no single probabilistic model to evaluate against, we propose complementary evaluation protocols:
+
+- *Scenario benchmarking*: test against several generators (uniform random, minimax adversary, biased generator, non‑stationary alternation, etc.) and report discounted return distributions.
+- *Offline oracle gap (fixed horizon)*: for a given realized piece sequence of length $H$, compute the best achievable score with full knowledge of the sequence (dynamic programming offline), and measure the gap of each online strategy.
+- *Expert regret*: compare the cumulative score to the best expert from the portfolio on the same run.
